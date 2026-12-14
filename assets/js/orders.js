@@ -158,6 +158,8 @@ function updateSalesWarehouseOptionsForItem() {
   const select = document.getElementById("salesLineWarehouse");
   if (!select) return;
 
+  const typeVal = document.getElementById("salesPermitType")?.value || "صرف";
+  const ownWh = getUserOwnWarehouse();
   const allWarehouses = getAvailableWarehousesForSales();
   const balances = Array.isArray(pendingSalesResolvedItem?.balances)
     ? pendingSalesResolvedItem.balances
@@ -190,20 +192,29 @@ function updateSalesWarehouseOptionsForItem() {
     const whObj = allWarehouses.find(w => w.code === code);
     const balObj = balanceMap.get(code);
     const name = (balObj && balObj.name) || (whObj && whObj.name) || code;
-    const hasStock = balObj ? balObj.qty > 0 : false;
-    const qtyLabel = balObj ? ` — متاح: ${balObj.qty}` : "";
+    const availQty = balObj ? balObj.qty : 0;
+    const hasStock = availQty > 0;
+    const qtyLabel = balObj ? ` — متاح: ${availQty}` : "";
 
     if (hasStock || balances.length === 0) {
       options.push({
         code,
         name,
+        availQty,
         hasStock,
+        isOwnWh: ownWh.code && code === ownWh.code,
         label: `${name} (${code})${qtyLabel}`
       });
     }
   });
 
-  options.sort((a, b) => Number(b.hasStock) - Number(a.hasStock));
+  options.sort((a, b) => {
+    if (typeVal === "مرتجع") {
+      if (a.isOwnWh && !b.isOwnWh) return -1;
+      if (!a.isOwnWh && b.isOwnWh) return 1;
+    }
+    return Number(b.hasStock) - Number(a.hasStock);
+  });
 
   if (options.length === 0) {
     select.innerHTML = `<option value="">لا يوجد رصيد متاح لهذا الصنف في المخازن</option>`;
@@ -216,7 +227,10 @@ function updateSalesWarehouseOptionsForItem() {
     .map(opt => `<option value="${escapeHtmlSales(opt.code)}">${escapeHtmlSales(opt.label)}</option>`)
     .join("");
 
-  if (prevSelected && options.some(o => o.code === prevSelected)) {
+  if (typeVal === "مرتجع" && options.some(o => o.isOwnWh && o.hasStock)) {
+    const ownOpt = options.find(o => o.isOwnWh && o.hasStock);
+    select.value = ownOpt.code;
+  } else if (prevSelected && options.some(o => o.code === prevSelected)) {
     select.value = prevSelected;
   } else {
     select.value = options[0].code;
