@@ -135,7 +135,7 @@ function syncSalesTargetPlaceholder() {
     if (typeVal === "تحويل داخلي") {
       label.textContent = "المخزن المحول إليه (المراد تنفيذ العملية عليه)";
     } else if (typeVal === "مرتجع") {
-      label.textContent = "مخزن الفرع المحدد للمرتجع (حسب الرصيد)";
+      label.textContent = "المخزن المراد الإرجاع إليه (جميع المخازن)";
     } else {
       label.textContent = "المخزن المراد الصرف منه (حسب الرصيد)";
     }
@@ -196,13 +196,24 @@ function updateSalesWarehouseOptionsForItem() {
     const hasStock = availQty > 0;
     const qtyLabel = balObj ? ` — متاح: ${availQty}` : "";
 
-    if (hasStock || balances.length === 0) {
+    if (typeVal === "مرتجع") {
+      // في المرتجع نسمح باختيار جميع المخازن بغض النظر عن رصيد المخزن المستهدف
+      const isOtherWh = ownWh.code ? code !== ownWh.code : true;
       options.push({
         code,
         name,
         availQty,
         hasStock,
-        isOwnWh: ownWh.code && code === ownWh.code,
+        isOtherWh,
+        label: `${name} (${code})${qtyLabel}`
+      });
+    } else if (hasStock || balances.length === 0) {
+      options.push({
+        code,
+        name,
+        availQty,
+        hasStock,
+        isOtherWh: false,
         label: `${name} (${code})${qtyLabel}`
       });
     }
@@ -210,8 +221,8 @@ function updateSalesWarehouseOptionsForItem() {
 
   options.sort((a, b) => {
     if (typeVal === "مرتجع") {
-      if (a.isOwnWh && !b.isOwnWh) return -1;
-      if (!a.isOwnWh && b.isOwnWh) return 1;
+      if (a.isOtherWh && !b.isOtherWh) return -1;
+      if (!a.isOtherWh && b.isOtherWh) return 1;
     }
     return Number(b.hasStock) - Number(a.hasStock);
   });
@@ -227,9 +238,9 @@ function updateSalesWarehouseOptionsForItem() {
     .map(opt => `<option value="${escapeHtmlSales(opt.code)}">${escapeHtmlSales(opt.label)}</option>`)
     .join("");
 
-  if (typeVal === "مرتجع" && options.some(o => o.isOwnWh && o.hasStock)) {
-    const ownOpt = options.find(o => o.isOwnWh && o.hasStock);
-    select.value = ownOpt.code;
+  if (typeVal === "مرتجع" && options.some(o => o.isOtherWh)) {
+    const firstOther = options.find(o => o.isOtherWh);
+    select.value = firstOther.code;
   } else if (prevSelected && options.some(o => o.code === prevSelected)) {
     select.value = prevSelected;
   } else {
@@ -243,16 +254,25 @@ function updateSalesItemPreviewText() {
   const preview = document.getElementById("salesSelectedItemPreview");
   if (!preview || !pendingSalesResolvedItem) return;
 
+  const typeVal = document.getElementById("salesPermitType")?.value || "صرف";
+  const ownWh = getUserOwnWarehouse();
   const selectedWh = document.getElementById("salesLineWarehouse")?.value || "";
-  const whAvail = getAvailableQtyForItemInWarehouse(pendingSalesResolvedItem, selectedWh);
+
+  const checkWhCode = typeVal === "مرتجع" ? (ownWh.code || selectedWh) : selectedWh;
+  const checkAvail = getAvailableQtyForItemInWarehouse(pendingSalesResolvedItem, checkWhCode);
 
   preview.innerHTML = `
     <div>
       <strong class="text-sm">${escapeHtmlSales(pendingSalesResolvedItem.name)}</strong>
       <span class="mx-2 text-blue-700 font-extrabold">[${escapeHtmlSales(pendingSalesResolvedItem.code)}]</span>
       ${
-        selectedWh && whAvail !== null
-          ? `<span class="${whAvail > 0 ? "text-emerald-700" : "text-rose-700"} font-bold">المتاح في ${escapeHtmlSales(selectedWh)}: ${whAvail}</span>`
+        checkWhCode && checkAvail !== null
+          ? `<span class="${checkAvail > 0 ? "text-emerald-700" : "text-rose-700"} font-bold">المتاح في ${escapeHtmlSales(checkWhCode)}: ${checkAvail}</span>`
+          : ""
+      }
+      ${
+        typeVal === "مرتجع" && selectedWh
+          ? `<span class="mx-2 text-indigo-700 font-bold">← إرجاع إلى: ${escapeHtmlSales(selectedWh)}</span>`
           : ""
       }
     </div>
@@ -277,7 +297,7 @@ function ensureSalesWorkspaceUI() {
       <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
         <div>
           <h2 class="text-lg font-extrabold text-slate-900">إدارة أذونات المخازن (سيلز)</h2>
-          <p class="text-xs text-slate-500 mt-0.5">اختر الصنف أولاً ثم حدد المخزن المتوفر به الرصيد وأضف البنود لإنشاء الإذن</p>
+          <p class="text-xs text-slate-500 mt-0.5">اختر الصنف أولاً ثم حدد المخزن وأضف البنود لإنشاء الإذن</p>
         </div>
         <div class="flex items-center gap-2">
           <button type="button" id="salesSubTabCreateBtn" onclick="switchSalesSubTab('create')"
@@ -536,6 +556,7 @@ async function addSalesPermitLine() {
   const searchInput = document.getElementById("salesItemSearchInput");
   const qtyInput = document.getElementById("salesLineQty");
   const movementType = document.getElementById("salesPermitType")?.value || "صرف";
+  const ownWh = getUserOwnWarehouse();
 
   const rawQuery = String(searchInput?.value || "").trim();
   const qty = Number(qtyInput?.value);
@@ -549,8 +570,8 @@ async function addSalesPermitLine() {
     await searchSalesItemForLine(rawQuery);
   }
 
-  const warehouseCode = String(whSelect?.value || "").trim();
-  if (!warehouseCode) {
+  const selectedWhCode = String(whSelect?.value || "").trim();
+  if (!selectedWhCode) {
     Swal.fire("تنبيه", "لا يوجد مخزن متاح أو محدد لهذا الصنف", "warning");
     return;
   }
@@ -561,26 +582,33 @@ async function addSalesPermitLine() {
   }
 
   if (movementType === "مرتجع") {
-    const availQty = getAvailableQtyForItemInWarehouse(pendingSalesResolvedItem, warehouseCode);
+    const checkWh = ownWh.code || selectedWhCode;
+    const availQty = getAvailableQtyForItemInWarehouse(pendingSalesResolvedItem, checkWh);
     if (availQty === null || availQty <= 0) {
-      Swal.fire("تنبيه", `لا يتوفر رصيد للصنف في المخزن (${warehouseCode}) لتنفيذ المرتجع`, "error");
+      Swal.fire("تنبيه", `لا يتوفر رصيد للصنف في مخزنك (${checkWh}) لتنفيذ المرتجع`, "error");
       return;
     }
     if (qty > availQty) {
-      Swal.fire("تنبيه", `الكمية المطلوبة للمرتجع (${qty}) تتجاوز الرصيد المتاح في المخزن (${availQty})`, "error");
+      Swal.fire("تنبيه", `الكمية المطلوبة للمرتجع (${qty}) تتجاوز الرصيد المتاح في مخزنك (${availQty})`, "error");
       return;
     }
   }
 
+  const lineWarehouseCode = movementType === "مرتجع" ? (ownWh.code || selectedWhCode) : selectedWhCode;
+  const lineTargetCode = movementType === "مرتجع"
+    ? selectedWhCode
+    : (movementType === "صرف" ? "INV009" : (ownWh.code || ""));
+
   const itemCode = pendingSalesResolvedItem?.code || rawQuery;
   const itemName = pendingSalesResolvedItem?.name || rawQuery;
   const whList = getAvailableWarehousesForSales();
-  const whObj = whList.find(w => w.code === warehouseCode);
-  const warehouseName = whObj ? whObj.name : warehouseCode;
+  const whObj = whList.find(w => w.code === lineWarehouseCode);
+  const warehouseName = whObj ? whObj.name : lineWarehouseCode;
 
   salesDraftLines.push({
-    warehouseCode,
+    warehouseCode: lineWarehouseCode,
     warehouseName,
+    targetCode: lineTargetCode,
     itemCode,
     itemName,
     qty
@@ -611,21 +639,24 @@ function renderSalesDraftLines() {
   }
 
   tbody.innerHTML = salesDraftLines
-    .map((line, idx) => `
-      <tr class="hover:bg-slate-50">
-        <td class="py-2.5 px-3 font-bold text-slate-500">${idx + 1}</td>
-        <td class="py-2.5 px-3 font-bold text-slate-800">${escapeHtmlSales(line.warehouseName)} <span class="text-xs text-slate-500">[${escapeHtmlSales(line.warehouseCode)}]</span></td>
-        <td class="py-2.5 px-3 font-extrabold text-blue-700">${escapeHtmlSales(line.itemCode)}</td>
-        <td class="py-2.5 px-3 font-bold text-slate-800">${escapeHtmlSales(line.itemName)}</td>
-        <td class="py-2.5 px-3 font-extrabold text-emerald-700">${escapeHtmlSales(line.qty)}</td>
-        <td class="py-2.5 px-3">
-          <button type="button" onclick="removeSalesDraftLine(${idx})"
-            class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold">
-            حذف
-          </button>
-        </td>
-      </tr>
-    `)
+    .map((line, idx) => {
+      const destText = line.targetCode ? ` → ${escapeHtmlSales(line.targetCode)}` : "";
+      return `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2.5 px-3 font-bold text-slate-500">${idx + 1}</td>
+          <td class="py-2.5 px-3 font-bold text-slate-800">${escapeHtmlSales(line.warehouseName)} <span class="text-xs text-slate-500">[${escapeHtmlSales(line.warehouseCode)}]</span><span class="text-xs text-indigo-700 font-extrabold">${destText}</span></td>
+          <td class="py-2.5 px-3 font-extrabold text-blue-700">${escapeHtmlSales(line.itemCode)}</td>
+          <td class="py-2.5 px-3 font-bold text-slate-800">${escapeHtmlSales(line.itemName)}</td>
+          <td class="py-2.5 px-3 font-extrabold text-emerald-700">${escapeHtmlSales(line.qty)}</td>
+          <td class="py-2.5 px-3">
+            <button type="button" onclick="removeSalesDraftLine(${idx})"
+              class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold">
+              حذف
+            </button>
+          </td>
+        </tr>
+      `;
+    })
     .join("");
 }
 
@@ -657,28 +688,28 @@ async function submitSalesPermitForm(isDraft) {
 
   const movementType = document.getElementById("salesPermitType")?.value || "صرف";
   const ownWh = getUserOwnWarehouse();
-  const targetValue = movementType === "صرف" ? "INV009" : (ownWh.code || "");
 
   if (!isDraft && movementType === "مرتجع") {
     for (let i = 0; i < salesDraftLines.length; i++) {
       const line = salesDraftLines[i];
+      const checkWh = ownWh.code || line.warehouseCode;
       try {
         const res = await callApi({
           action: "checkStock",
           query: line.itemCode,
-          warehouseCode: line.warehouseCode,
+          warehouseCode: checkWh,
           userId: currentUser.id
         });
         const data = res?.data || {};
         const balances = Array.isArray(data.balances) ? data.balances : [];
         const matched = balances.find(
-          b => String(b.warehouseCode || b.code || "").trim() === String(line.warehouseCode || "").trim()
+          b => String(b.warehouseCode || b.code || "").trim() === String(checkWh || "").trim()
         );
         const avail = matched ? Number(matched.availableQty ?? matched.qty ?? matched.balance ?? 0) : 0;
         if (isNaN(avail) || avail <= 0 || Number(line.qty) > avail) {
           Swal.fire(
             "تنبيه",
-            `لا يمكن إرسال المرتجع: الصنف (${line.itemCode}) كميته (${line.qty}) تتجاوز الرصيد المتاح في (${line.warehouseCode}) وهو (${avail})`,
+            `لا يمكن إرسال المرتجع: الصنف (${line.itemCode}) كميته (${line.qty}) تتجاوز الرصيد المتاح في مخزنك (${checkWh}) وهو (${avail})`,
             "error"
           );
           return;
@@ -690,20 +721,24 @@ async function submitSalesPermitForm(isDraft) {
     }
   }
 
+  const defaultTarget = movementType === "صرف"
+    ? "INV009"
+    : (movementType === "مرتجع" ? (salesDraftLines[0]?.targetCode || "") : (ownWh.code || ""));
+
   try {
     const res = await callApi({
       action: "saveSalesPermit",
       userId: currentUser.id,
       permitCode: salesEditingPermitCode || "",
       movementType,
-      target: targetValue,
+      target: defaultTarget,
       isDraft: Boolean(isDraft),
       status: isDraft ? "مسودة" : "قيد المراجعة",
       items: salesDraftLines.map(l => ({
         warehouseCode: l.warehouseCode,
         itemCode: l.itemCode,
         qty: l.qty,
-        target: targetValue
+        target: l.targetCode || defaultTarget
       }))
     });
 
@@ -847,6 +882,7 @@ function editSalesDraft(permitCode) {
   salesDraftLines = (permit.lines || []).map(l => ({
     warehouseCode: l.warehouseCode,
     warehouseName: l.warehouseName || l.warehouseCode,
+    targetCode: l.target || "",
     itemCode: l.itemCode,
     itemName: l.itemName || l.itemCode,
     qty: Number(l.qty) || 0
