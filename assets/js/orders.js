@@ -14,6 +14,81 @@ function escapeHtmlSales(text) {
     .replace(/'/g, "&#39;");
 }
 
+if (!document.getElementById("ordersActionLockStyle")) {
+  const style = document.createElement("style");
+  style.id = "ordersActionLockStyle";
+  style.textContent = `
+    @keyframes ordersSpin {
+      to { transform: rotate(360deg); }
+    }
+    .orders-btn-spinner {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border: 2px solid currentColor;
+      border-top-color: transparent;
+      border-radius: 50%;
+      animation: ordersSpin 0.7s linear infinite;
+      vertical-align: middle;
+      margin-left: 6px;
+    }
+    .orders-btn-locked {
+      opacity: 0.75;
+      cursor: not-allowed !important;
+      pointer-events: none;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+/**
+ * قفل أي زر تنفيذ مؤقتاً وإظهار علامة تحميل حتى ينتهي تنفيذ الأمر الأول بالكامل
+ */
+async function runProtectedAction(btnOrSelector, asyncAction, options = {}) {
+  const btn = typeof btnOrSelector === "string"
+    ? document.querySelector(btnOrSelector)
+    : btnOrSelector;
+
+  if (!btn) {
+    return await asyncAction();
+  }
+
+  if (btn.dataset.ordersLocked === "true" || btn.disabled) {
+    return;
+  }
+
+  btn.dataset.ordersLocked = "true";
+  const prevDisabled = btn.disabled;
+  const prevHtml = btn.innerHTML;
+  const loadingText = options.loadingText || "جاري التنفيذ...";
+  const lockMs = options.lockMs || 25000;
+
+  btn.disabled = true;
+  btn.setAttribute("aria-busy", "true");
+  btn.classList.add("orders-btn-locked");
+  btn.innerHTML = `<span class="orders-btn-spinner"></span><span>${escapeHtmlSales(loadingText)}</span>`;
+
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    clearTimeout(timerId);
+    btn.dataset.ordersLocked = "false";
+    btn.disabled = prevDisabled;
+    btn.removeAttribute("aria-busy");
+    btn.classList.remove("orders-btn-locked");
+    btn.innerHTML = prevHtml;
+  };
+
+  const timerId = setTimeout(release, lockMs);
+
+  try {
+    return await asyncAction();
+  } finally {
+    release();
+  }
+}
+
 function isSalesSession() {
   if (typeof isSalesUser === "function") {
     return isSalesUser(currentUser);
@@ -197,7 +272,6 @@ function updateSalesWarehouseOptionsForItem() {
     const qtyLabel = balObj ? ` — متاح: ${availQty}` : "";
 
     if (typeVal === "مرتجع") {
-      // في المرتجع نسمح باختيار جميع المخازن بغض النظر عن رصيد المخزن المستهدف
       const isOtherWh = ownWh.code ? code !== ownWh.code : true;
       options.push({
         code,
@@ -325,11 +399,11 @@ function ensureSalesWorkspaceUI() {
                 <input id="salesItemSearchInput" type="text" placeholder="اكتب اسم الصنف أو الكود أو امسح الباركود..."
                   onkeydown="if(event.key==='Enter'){event.preventDefault();searchSalesItemForLine();}"
                   class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                <button type="button" onclick="searchSalesItemForLine()"
+                <button type="button" id="salesSearchItemBtn" onclick="searchSalesItemForLine()"
                   class="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition">
                   <i class="fa-solid fa-magnifying-glass"></i>
                 </button>
-                <button type="button" onclick="scanBarcodeForSalesLine()" title="مسح باركود"
+                <button type="button" id="salesScanBarcodeBtn" onclick="scanBarcodeForSalesLine()" title="مسح باركود"
                   class="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition">
                   <i class="fa-solid fa-barcode"></i>
                 </button>
@@ -343,7 +417,7 @@ function ensureSalesWorkspaceUI() {
             </div>
 
             <div class="md:col-span-3">
-              <button type="button" onclick="addSalesPermitLine()"
+              <button type="button" id="salesAddLineBtn" onclick="addSalesPermitLine()"
                 class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition flex items-center justify-center gap-1.5">
                 <i class="fa-solid fa-plus"></i>
                 <span>إضافة بند للإذن</span>
@@ -401,12 +475,12 @@ function ensureSalesWorkspaceUI() {
         </div>
 
         <div class="flex flex-wrap items-center justify-end gap-3 pt-2">
-          <button type="button" onclick="submitSalesPermitForm(true)"
+          <button type="button" id="salesSaveDraftBtn" onclick="submitSalesPermitForm(true, this)"
             class="px-5 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-extrabold transition flex items-center gap-1.5">
             <i class="fa-regular fa-floppy-disk"></i>
             <span>حفظ كمسودة</span>
           </button>
-          <button type="button" onclick="submitSalesPermitForm(false)"
+          <button type="button" id="salesSubmitPermitBtn" onclick="submitSalesPermitForm(false, this)"
             class="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold transition flex items-center gap-1.5">
             <i class="fa-solid fa-paper-plane"></i>
             <span>إرسال الإذن للمخازن</span>
@@ -424,7 +498,7 @@ function ensureSalesWorkspaceUI() {
             <button type="button" data-status="مرفوض" onclick="filterSalesPermits('مرفوض')" class="sales-filter-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700">مرفوض</button>
             <button type="button" data-status="ملغي" onclick="filterSalesPermits('ملغي')" class="sales-filter-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700">ملغي</button>
           </div>
-          <button type="button" onclick="loadSalesPermitsHistory()"
+          <button type="button" id="salesRefreshHistoryBtn" onclick="loadSalesPermitsHistory(this)"
             class="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
             <i class="fa-solid fa-rotate-right"></i> تحديث
           </button>
@@ -474,54 +548,57 @@ function switchSalesSubTab(subTab) {
 }
 
 async function searchSalesItemForLine(overrideQuery) {
-  const input = document.getElementById("salesItemSearchInput");
-  const preview = document.getElementById("salesSelectedItemPreview");
-  const query = String(overrideQuery ?? input?.value ?? "").trim();
-  if (!query || !preview) return;
+  const searchBtn = document.getElementById("salesSearchItemBtn");
+  return await runProtectedAction(searchBtn, async () => {
+    const input = document.getElementById("salesItemSearchInput");
+    const preview = document.getElementById("salesSelectedItemPreview");
+    const query = String(overrideQuery ?? input?.value ?? "").trim();
+    if (!query || !preview) return;
 
-  await ensureSalesWarehousesLoaded();
+    await ensureSalesWarehousesLoaded();
 
-  preview.classList.remove("hidden");
-  preview.innerHTML = `<span class="text-slate-600"><i class="fa-solid fa-spinner fa-spin"></i> جاري البحث عن الصنف وأرصدة المخازن...</span>`;
+    preview.classList.remove("hidden");
+    preview.innerHTML = `<span class="text-slate-600"><i class="fa-solid fa-spinner fa-spin"></i> جاري البحث عن الصنف وأرصدة المخازن...</span>`;
 
-  try {
-    const res = await callApi({
-      action: "checkStock",
-      query,
-      userId: currentUser?.id || ""
-    });
+    try {
+      const res = await callApi({
+        action: "checkStock",
+        query,
+        userId: currentUser?.id || ""
+      });
 
-    const data = res?.data || {};
-    const firstMatch =
-      data.item ||
-      (Array.isArray(data.results) && data.results[0]?.item) ||
-      (Array.isArray(data.items) && data.items[0]) ||
-      null;
+      const data = res?.data || {};
+      const firstMatch =
+        data.item ||
+        (Array.isArray(data.results) && data.results[0]?.item) ||
+        (Array.isArray(data.items) && data.items[0]) ||
+        null;
 
-    if (!res.found && !firstMatch) {
+      if (!res.found && !firstMatch) {
+        pendingSalesResolvedItem = null;
+        updateSalesWarehouseOptionsForItem();
+        preview.innerHTML = `<span class="text-rose-700 font-bold">لم يتم العثور على صنف مطابق لـ "${escapeHtmlSales(query)}"</span>`;
+        return;
+      }
+
+      const code = String(firstMatch?.code || firstMatch?.itemCode || query).trim();
+      const name = String(firstMatch?.name || firstMatch?.itemName || code).trim();
+      const balances = Array.isArray(data.balances)
+        ? data.balances
+        : Array.isArray(data.results?.[0]?.balances)
+        ? data.results[0].balances
+        : [];
+
+      pendingSalesResolvedItem = { code, name, balances };
+      if (input) input.value = code;
+
+      updateSalesWarehouseOptionsForItem();
+    } catch (err) {
       pendingSalesResolvedItem = null;
       updateSalesWarehouseOptionsForItem();
-      preview.innerHTML = `<span class="text-rose-700 font-bold">لم يتم العثور على صنف مطابق لـ "${escapeHtmlSales(query)}"</span>`;
-      return;
+      preview.innerHTML = `<span class="text-rose-700 font-bold">${escapeHtmlSales(err.message)}</span>`;
     }
-
-    const code = String(firstMatch?.code || firstMatch?.itemCode || query).trim();
-    const name = String(firstMatch?.name || firstMatch?.itemName || code).trim();
-    const balances = Array.isArray(data.balances)
-      ? data.balances
-      : Array.isArray(data.results?.[0]?.balances)
-      ? data.results[0].balances
-      : [];
-
-    pendingSalesResolvedItem = { code, name, balances };
-    if (input) input.value = code;
-
-    updateSalesWarehouseOptionsForItem();
-  } catch (err) {
-    pendingSalesResolvedItem = null;
-    updateSalesWarehouseOptionsForItem();
-    preview.innerHTML = `<span class="text-rose-700 font-bold">${escapeHtmlSales(err.message)}</span>`;
-  }
+  }, { loadingText: "" });
 }
 
 function clearPendingSalesItem() {
@@ -552,72 +629,75 @@ async function scanBarcodeForSalesLine() {
 }
 
 async function addSalesPermitLine() {
-  const whSelect = document.getElementById("salesLineWarehouse");
-  const searchInput = document.getElementById("salesItemSearchInput");
-  const qtyInput = document.getElementById("salesLineQty");
-  const movementType = document.getElementById("salesPermitType")?.value || "صرف";
-  const ownWh = getUserOwnWarehouse();
+  const addBtn = document.getElementById("salesAddLineBtn");
+  return await runProtectedAction(addBtn, async () => {
+    const whSelect = document.getElementById("salesLineWarehouse");
+    const searchInput = document.getElementById("salesItemSearchInput");
+    const qtyInput = document.getElementById("salesLineQty");
+    const movementType = document.getElementById("salesPermitType")?.value || "صرف";
+    const ownWh = getUserOwnWarehouse();
 
-  const rawQuery = String(searchInput?.value || "").trim();
-  const qty = Number(qtyInput?.value);
+    const rawQuery = String(searchInput?.value || "").trim();
+    const qty = Number(qtyInput?.value);
 
-  if (!rawQuery) {
-    Swal.fire("تنبيه", "يرجى اختيار أو إدخال الصنف أولاً", "warning");
-    return;
-  }
-
-  if (!pendingSalesResolvedItem || pendingSalesResolvedItem.code.toLowerCase() !== rawQuery.toLowerCase()) {
-    await searchSalesItemForLine(rawQuery);
-  }
-
-  const selectedWhCode = String(whSelect?.value || "").trim();
-  if (!selectedWhCode) {
-    Swal.fire("تنبيه", "لا يوجد مخزن متاح أو محدد لهذا الصنف", "warning");
-    return;
-  }
-
-  if (!qty || isNaN(qty) || qty <= 0) {
-    Swal.fire("تنبيه", "يرجى إدخال كمية صحيحة أكبر من صفر", "warning");
-    return;
-  }
-
-  if (movementType === "مرتجع") {
-    const checkWh = ownWh.code || selectedWhCode;
-    const availQty = getAvailableQtyForItemInWarehouse(pendingSalesResolvedItem, checkWh);
-    if (availQty === null || availQty <= 0) {
-      Swal.fire("تنبيه", `لا يتوفر رصيد للصنف في مخزنك (${checkWh}) لتنفيذ المرتجع`, "error");
+    if (!rawQuery) {
+      Swal.fire("تنبيه", "يرجى اختيار أو إدخال الصنف أولاً", "warning");
       return;
     }
-    if (qty > availQty) {
-      Swal.fire("تنبيه", `الكمية المطلوبة للمرتجع (${qty}) تتجاوز الرصيد المتاح في مخزنك (${availQty})`, "error");
+
+    if (!pendingSalesResolvedItem || pendingSalesResolvedItem.code.toLowerCase() !== rawQuery.toLowerCase()) {
+      await searchSalesItemForLine(rawQuery);
+    }
+
+    const selectedWhCode = String(whSelect?.value || "").trim();
+    if (!selectedWhCode) {
+      Swal.fire("تنبيه", "لا يوجد مخزن متاح أو محدد لهذا الصنف", "warning");
       return;
     }
-  }
 
-  const lineWarehouseCode = movementType === "مرتجع" ? (ownWh.code || selectedWhCode) : selectedWhCode;
-  const lineTargetCode = movementType === "مرتجع"
-    ? selectedWhCode
-    : (movementType === "صرف" ? "INV009" : (ownWh.code || ""));
+    if (!qty || isNaN(qty) || qty <= 0) {
+      Swal.fire("تنبيه", "يرجى إدخال كمية صحيحة أكبر من صفر", "warning");
+      return;
+    }
 
-  const itemCode = pendingSalesResolvedItem?.code || rawQuery;
-  const itemName = pendingSalesResolvedItem?.name || rawQuery;
-  const whList = getAvailableWarehousesForSales();
-  const whObj = whList.find(w => w.code === lineWarehouseCode);
-  const warehouseName = whObj ? whObj.name : lineWarehouseCode;
+    if (movementType === "مرتجع") {
+      const checkWh = ownWh.code || selectedWhCode;
+      const availQty = getAvailableQtyForItemInWarehouse(pendingSalesResolvedItem, checkWh);
+      if (availQty === null || availQty <= 0) {
+        Swal.fire("تنبيه", `لا يتوفر رصيد للصنف في مخزنك (${checkWh}) لتنفيذ المرتجع`, "error");
+        return;
+      }
+      if (qty > availQty) {
+        Swal.fire("تنبيه", `الكمية المطلوبة للمرتجع (${qty}) تتجاوز الرصيد المتاح في مخزنك (${availQty})`, "error");
+        return;
+      }
+    }
 
-  salesDraftLines.push({
-    warehouseCode: lineWarehouseCode,
-    warehouseName,
-    targetCode: lineTargetCode,
-    itemCode,
-    itemName,
-    qty
-  });
+    const lineWarehouseCode = movementType === "مرتجع" ? (ownWh.code || selectedWhCode) : selectedWhCode;
+    const lineTargetCode = movementType === "مرتجع"
+      ? selectedWhCode
+      : (movementType === "صرف" ? "INV009" : (ownWh.code || ""));
 
-  if (searchInput) searchInput.value = "";
-  if (qtyInput) qtyInput.value = "";
-  clearPendingSalesItem();
-  renderSalesDraftLines();
+    const itemCode = pendingSalesResolvedItem?.code || rawQuery;
+    const itemName = pendingSalesResolvedItem?.name || rawQuery;
+    const whList = getAvailableWarehousesForSales();
+    const whObj = whList.find(w => w.code === lineWarehouseCode);
+    const warehouseName = whObj ? whObj.name : lineWarehouseCode;
+
+    salesDraftLines.push({
+      warehouseCode: lineWarehouseCode,
+      warehouseName,
+      targetCode: lineTargetCode,
+      itemCode,
+      itemName,
+      qty
+    });
+
+    if (searchInput) searchInput.value = "";
+    if (qtyInput) qtyInput.value = "";
+    clearPendingSalesItem();
+    renderSalesDraftLines();
+  }, { loadingText: "جاري الإضافة..." });
 }
 
 function removeSalesDraftLine(index) {
@@ -678,99 +758,110 @@ function resetSalesPermitForm() {
   renderSalesDraftLines();
 }
 
-async function submitSalesPermitForm(isDraft) {
+async function submitSalesPermitForm(isDraft, triggerBtn) {
   if (!currentUser) return;
 
-  if (!Array.isArray(salesDraftLines) || salesDraftLines.length === 0) {
-    Swal.fire("تنبيه", "أضف صنفاً واحداً على الأقل قبل الحفظ أو الإرسال", "warning");
-    return;
-  }
+  const targetBtn = triggerBtn || (isDraft
+    ? document.getElementById("salesSaveDraftBtn")
+    : document.getElementById("salesSubmitPermitBtn"));
 
-  const movementType = document.getElementById("salesPermitType")?.value || "صرف";
-  const ownWh = getUserOwnWarehouse();
+  return await runProtectedAction(targetBtn, async () => {
+    if (!Array.isArray(salesDraftLines) || salesDraftLines.length === 0) {
+      Swal.fire("تنبيه", "أضف صنفاً واحداً على الأقل قبل الحفظ أو الإرسال", "warning");
+      return;
+    }
 
-  if (!isDraft && movementType === "مرتجع") {
-    for (let i = 0; i < salesDraftLines.length; i++) {
-      const line = salesDraftLines[i];
-      const checkWh = ownWh.code || line.warehouseCode;
-      try {
-        const res = await callApi({
-          action: "checkStock",
-          query: line.itemCode,
-          warehouseCode: checkWh,
-          userId: currentUser.id
-        });
-        const data = res?.data || {};
-        const balances = Array.isArray(data.balances) ? data.balances : [];
-        const matched = balances.find(
-          b => String(b.warehouseCode || b.code || "").trim() === String(checkWh || "").trim()
-        );
-        const avail = matched ? Number(matched.availableQty ?? matched.qty ?? matched.balance ?? 0) : 0;
-        if (isNaN(avail) || avail <= 0 || Number(line.qty) > avail) {
-          Swal.fire(
-            "تنبيه",
-            `لا يمكن إرسال المرتجع: الصنف (${line.itemCode}) كميته (${line.qty}) تتجاوز الرصيد المتاح في مخزنك (${checkWh}) وهو (${avail})`,
-            "error"
+    const movementType = document.getElementById("salesPermitType")?.value || "صرف";
+    const ownWh = getUserOwnWarehouse();
+
+    if (!isDraft && movementType === "مرتجع") {
+      for (let i = 0; i < salesDraftLines.length; i++) {
+        const line = salesDraftLines[i];
+        const checkWh = ownWh.code || line.warehouseCode;
+        try {
+          const res = await callApi({
+            action: "checkStock",
+            query: line.itemCode,
+            warehouseCode: checkWh,
+            userId: currentUser.id
+          });
+          const data = res?.data || {};
+          const balances = Array.isArray(data.balances) ? data.balances : [];
+          const matched = balances.find(
+            b => String(b.warehouseCode || b.code || "").trim() === String(checkWh || "").trim()
           );
+          const avail = matched ? Number(matched.availableQty ?? matched.qty ?? matched.balance ?? 0) : 0;
+          if (isNaN(avail) || avail <= 0 || Number(line.qty) > avail) {
+            Swal.fire(
+              "تنبيه",
+              `لا يمكن إرسال المرتجع: الصنف (${line.itemCode}) كميته (${line.qty}) تتجاوز الرصيد المتاح في مخزنك (${checkWh}) وهو (${avail})`,
+              "error"
+            );
+            return;
+          }
+        } catch (err) {
+          Swal.fire("خطأ", `تعذر التحقق من رصيد الصنف (${line.itemCode}): ${err.message}`, "error");
           return;
         }
-      } catch (err) {
-        Swal.fire("خطأ", `تعذر التحقق من رصيد الصنف (${line.itemCode}): ${err.message}`, "error");
-        return;
       }
     }
-  }
 
-  const defaultTarget = movementType === "صرف"
-    ? "INV009"
-    : (movementType === "مرتجع" ? (salesDraftLines[0]?.targetCode || "") : (ownWh.code || ""));
+    const defaultTarget = movementType === "صرف"
+      ? "INV009"
+      : (movementType === "مرتجع" ? (salesDraftLines[0]?.targetCode || "") : (ownWh.code || ""));
 
-  try {
-    const res = await callApi({
-      action: "saveSalesPermit",
-      userId: currentUser.id,
-      permitCode: salesEditingPermitCode || "",
-      movementType,
-      target: defaultTarget,
-      isDraft: Boolean(isDraft),
-      status: isDraft ? "مسودة" : "قيد المراجعة",
-      items: salesDraftLines.map(l => ({
-        warehouseCode: l.warehouseCode,
-        itemCode: l.itemCode,
-        qty: l.qty,
-        target: l.targetCode || defaultTarget
-      }))
-    });
+    try {
+      const res = await callApi({
+        action: "saveSalesPermit",
+        userId: currentUser.id,
+        permitCode: salesEditingPermitCode || "",
+        movementType,
+        target: defaultTarget,
+        isDraft: Boolean(isDraft),
+        status: isDraft ? "مسودة" : "قيد المراجعة",
+        items: salesDraftLines.map(l => ({
+          warehouseCode: l.warehouseCode,
+          itemCode: l.itemCode,
+          qty: l.qty,
+          target: l.targetCode || defaultTarget
+        }))
+      });
 
-    if (res.status === "success") {
-      Swal.fire("تم", res.message || (isDraft ? "تم حفظ المسودة" : "تم إرسال الإذن"), "success");
-      resetSalesPermitForm();
-      switchSalesSubTab("history");
-    } else {
-      Swal.fire("تنبيه", res.message || "تعذر حفظ الإذن", "error");
+      if (res.status === "success") {
+        Swal.fire("تم", res.message || (isDraft ? "تم حفظ المسودة" : "تم إرسال الإذن"), "success");
+        resetSalesPermitForm();
+        switchSalesSubTab("history");
+      } else {
+        Swal.fire("تنبيه", res.message || "تعذر حفظ الإذن", "error");
+      }
+    } catch (err) {
+      Swal.fire("خطأ", err.message, "error");
     }
-  } catch (err) {
-    Swal.fire("خطأ", err.message, "error");
-  }
+  }, {
+    loadingText: isDraft ? "جاري حفظ المسودة..." : "جاري إرسال الإذن..."
+  });
 }
 
-async function loadSalesPermitsHistory() {
+async function loadSalesPermitsHistory(triggerBtn) {
   if (!currentUser) return;
   const container = document.getElementById("salesPermitsHistoryList");
   if (!container) return;
 
-  container.innerHTML = `<div class="col-span-full text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin text-xl"></i></div>`;
+  const btn = triggerBtn || document.getElementById("salesRefreshHistoryBtn");
+  return await runProtectedAction(btn, async () => {
+    container.innerHTML = `<div class="col-span-full text-center py-8 text-slate-400"><i class="fa-solid fa-spinner fa-spin text-xl"></i></div>`;
 
-  try {
-    const res = await callApi({
-      action: "getSalesPermits",
-      userId: currentUser.id
-    });
-    salesPermitsCache = Array.isArray(res.data) ? res.data : [];
-    renderSalesPermitsHistory(salesPermitsCache);
-  } catch (err) {
-    container.innerHTML = `<div class="col-span-full bg-rose-50 p-4 rounded-xl text-rose-700 text-xs">${escapeHtmlSales(err.message)}</div>`;
-  }
+    try {
+      const res = await callApi({
+        action: "getSalesPermits",
+        userId: currentUser.id
+      });
+      salesPermitsCache = Array.isArray(res.data) ? res.data : [];
+      renderSalesPermitsHistory(salesPermitsCache);
+    } catch (err) {
+      container.innerHTML = `<div class="col-span-full bg-rose-50 p-4 rounded-xl text-rose-700 text-xs">${escapeHtmlSales(err.message)}</div>`;
+    }
+  }, { loadingText: "جاري التحديث..." });
 }
 
 function filterSalesPermits(statusFilter) {
@@ -858,12 +949,12 @@ function renderSalesPermitsHistory(list) {
                 تعديل
               </button>` : ""}
             ${canSubmitDraft ? `
-              <button type="button" onclick="submitExistingSalesDraft('${escapeHtmlSales(permit.permitCode)}')"
+              <button type="button" onclick="submitExistingSalesDraft('${escapeHtmlSales(permit.permitCode)}', this)"
                 class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">
                 إرسال للمراجعة
               </button>` : ""}
             ${canCancelPermit ? `
-              <button type="button" onclick="cancelExistingSalesPermit('${escapeHtmlSales(permit.permitCode)}')"
+              <button type="button" onclick="cancelExistingSalesPermit('${escapeHtmlSales(permit.permitCode)}', this)"
                 class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold">
                 إلغاء الإذن
               </button>` : ""}
@@ -903,25 +994,27 @@ function editSalesDraft(permitCode) {
   switchSalesSubTab("create");
 }
 
-async function submitExistingSalesDraft(permitCode) {
-  try {
-    const res = await callApi({
-      action: "submitSalesDraft",
-      permitCode,
-      userId: currentUser.id
-    });
-    if (res.status === "success") {
-      Swal.fire("تم", res.message || "تم إرسال الإذن للمراجعة", "success");
-      loadSalesPermitsHistory();
-    } else {
-      Swal.fire("تنبيه", res.message || "تعذر إرسال المسودة", "error");
+async function submitExistingSalesDraft(permitCode, triggerBtn) {
+  return await runProtectedAction(triggerBtn, async () => {
+    try {
+      const res = await callApi({
+        action: "submitSalesDraft",
+        permitCode,
+        userId: currentUser.id
+      });
+      if (res.status === "success") {
+        Swal.fire("تم", res.message || "تم إرسال الإذن للمراجعة", "success");
+        await loadSalesPermitsHistory();
+      } else {
+        Swal.fire("تنبيه", res.message || "تعذر إرسال المسودة", "error");
+      }
+    } catch (err) {
+      Swal.fire("خطأ", err.message, "error");
     }
-  } catch (err) {
-    Swal.fire("خطأ", err.message, "error");
-  }
+  }, { loadingText: "جاري الإرسال..." });
 }
 
-async function cancelExistingSalesPermit(permitCode) {
+async function cancelExistingSalesPermit(permitCode, triggerBtn) {
   const { isConfirmed } = await Swal.fire({
     title: "تأكيد إلغاء الإذن",
     text: `هل تريد إلغاء الإذن #${permitCode}؟`,
@@ -934,21 +1027,23 @@ async function cancelExistingSalesPermit(permitCode) {
 
   if (!isConfirmed) return;
 
-  try {
-    const res = await callApi({
-      action: "cancelSalesPermit",
-      permitCode,
-      userId: currentUser.id
-    });
-    if (res.status === "success") {
-      Swal.fire("تم", res.message || "تم إلغاء الإذن", "success");
-      loadSalesPermitsHistory();
-    } else {
-      Swal.fire("تنبيه", res.message || "تعذر إلغاء الإذن", "error");
+  return await runProtectedAction(triggerBtn, async () => {
+    try {
+      const res = await callApi({
+        action: "cancelSalesPermit",
+        permitCode,
+        userId: currentUser.id
+      });
+      if (res.status === "success") {
+        Swal.fire("تم", res.message || "تم إلغاء الإذن", "success");
+        await loadSalesPermitsHistory();
+      } else {
+        Swal.fire("تنبيه", res.message || "تعذر إلغاء الإذن", "error");
+      }
+    } catch (err) {
+      Swal.fire("خطأ", err.message, "error");
     }
-  } catch (err) {
-    Swal.fire("خطأ", err.message, "error");
-  }
+  }, { loadingText: "جاري الإلغاء..." });
 }
 
 async function loadMyOrders() {
@@ -1003,7 +1098,7 @@ async function loadMyOrders() {
               <i class="fa-solid fa-barcode"></i>
               <span>تأكيد</span>
             </button>
-            <button onclick='rejectOrder(${item.rowIndex}, "${item.orderId}")'
+            <button onclick='rejectOrder(${item.rowIndex}, "${item.orderId}", this)'
               class="px-3.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-bold text-sm transition flex items-center justify-center gap-1">
               <i class="fa-solid fa-xmark"></i>
               <span>رفض</span>
@@ -1032,33 +1127,36 @@ function closeScanModal() {
   document.getElementById("scanModal").classList.add("hidden");
 }
 
-async function submitScanConfirmation() {
+async function submitScanConfirmation(triggerBtn) {
   if (!activeOrderItem) return;
   const scannedCode = document.getElementById("scannedCodeInput").value.trim();
   if (!scannedCode) return;
 
-  try {
-    const res = await callApi({
-      action: "confirmScan",
-      rowIndex: activeOrderItem.rowIndex,
-      scannedCode: scannedCode,
-      userId: currentUser.id
-    });
+  const btn = triggerBtn || document.querySelector("#scanModal button[onclick*='submitScanConfirmation']");
+  return await runProtectedAction(btn, async () => {
+    try {
+      const res = await callApi({
+        action: "confirmScan",
+        rowIndex: activeOrderItem.rowIndex,
+        scannedCode: scannedCode,
+        userId: currentUser.id
+      });
 
-    if (res.status === "success") {
-      Swal.fire("", res.message, "success");
-      closeScanModal();
-      loadMyOrders();
-    } else {
-      Swal.fire("", res.message, "error");
-      document.getElementById("scannedCodeInput").select();
+      if (res.status === "success") {
+        Swal.fire("", res.message, "success");
+        closeScanModal();
+        await loadMyOrders();
+      } else {
+        Swal.fire("", res.message, "error");
+        document.getElementById("scannedCodeInput").select();
+      }
+    } catch (err) {
+      Swal.fire("", err.message, "error");
     }
-  } catch (err) {
-    Swal.fire("", err.message, "error");
-  }
+  }, { loadingText: "جاري التأكيد..." });
 }
 
-async function rejectOrder(rowIndex, orderId) {
+async function rejectOrder(rowIndex, orderId, triggerBtn) {
   const { value: reason, isConfirmed } = await Swal.fire({
     title: `#${orderId}`,
     input: "text",
@@ -1070,21 +1168,23 @@ async function rejectOrder(rowIndex, orderId) {
 
   if (!isConfirmed) return;
 
-  try {
-    const res = await callApi({
-      action: "rejectOrder",
-      rowIndex: rowIndex,
-      reason: reason || "",
-      userId: currentUser.id
-    });
+  return await runProtectedAction(triggerBtn, async () => {
+    try {
+      const res = await callApi({
+        action: "rejectOrder",
+        rowIndex: rowIndex,
+        reason: reason || "",
+        userId: currentUser.id
+      });
 
-    if (res.status === "success") {
-      Swal.fire("", res.message, "success");
-      loadMyOrders();
-    } else {
-      Swal.fire("", res.message, "error");
+      if (res.status === "success") {
+        Swal.fire("", res.message, "success");
+        await loadMyOrders();
+      } else {
+        Swal.fire("", res.message, "error");
+      }
+    } catch (err) {
+      Swal.fire("", err.message, "error");
     }
-  } catch (err) {
-    Swal.fire("", err.message, "error");
-  }
+  }, { loadingText: "جاري الرفض..." });
 }
