@@ -91,29 +91,6 @@ if (!document.getElementById("ordersActionLockStyle")) {
       cursor: not-allowed !important;
       pointer-events: none;
     }
-    #orderBellDropdown {
-      position: fixed;
-      bottom: 20px;
-      left: 80px;
-      right: auto;
-      top: auto;
-      width: 360px;
-      max-width: calc(100vw - 96px);
-      max-height: min(65vh, 420px);
-      overflow-y: auto;
-      -webkit-overflow-scrolling: touch;
-      z-index: 999;
-    }
-    @media (max-width: 640px) {
-      #orderBellDropdown {
-        bottom: 16px;
-        left: 72px;
-        right: 12px;
-        width: auto;
-        max-width: calc(100vw - 84px);
-        max-height: 60vh;
-      }
-    }
   `;
   document.head.appendChild(style);
 }
@@ -173,6 +150,33 @@ function findTopBarContainer() {
   return document.querySelector("header, nav, .top-bar, .navbar") || null;
 }
 
+function navigateToMyPermitsPage() {
+  orderBellOpen = false;
+  const dd = document.getElementById("orderBellDropdown");
+  if (dd) {
+    dd.classList.add("hidden");
+  }
+
+  if (typeof switchTab === "function") {
+    switchTab("orders");
+  } else {
+    const ordersTab = document.getElementById("ordersTab");
+    if (ordersTab && ordersTab.classList.contains("hidden")) {
+      const ordersNavBtn = Array.from(document.querySelectorAll("button, a")).find(el =>
+        String(el.textContent || "").includes("الأوردرات الخاصة بمخزني")
+      );
+      if (ordersNavBtn) ordersNavBtn.click();
+    }
+    if (typeof loadMyOrders === "function") {
+      loadMyOrders();
+    }
+  }
+
+  if (typeof isSalesSession === "function" && isSalesSession() && typeof switchSalesSubTab === "function") {
+    switchSalesSubTab("history");
+  }
+}
+
 function ensureOrderBellInTopBar(shouldRenderList = true) {
   if (!currentUser || (typeof isSalesSession === "function" && isSalesSession())) return null;
 
@@ -186,7 +190,7 @@ function ensureOrderBellInTopBar(shouldRenderList = true) {
     bellWrapper.className = "relative inline-flex items-center";
     bellWrapper.innerHTML = `
       <button type="button" id="orderBellBtn" onclick="toggleOrderNotificationsDropdown(event)"
-        title="إشعارات الأوردرات"
+        title="الانتقال إلى الأذونات"
         class="relative inline-flex items-center justify-center w-10 h-10 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 shadow-sm transition">
         <i class="fa-regular fa-bell text-base"></i>
         <span id="orderBellBadge"
@@ -206,41 +210,6 @@ function ensureOrderBellInTopBar(shouldRenderList = true) {
     }
   }
 
-  let dd = document.getElementById("orderBellDropdown");
-  if (!dd) {
-    dd = document.createElement("div");
-    dd.id = "orderBellDropdown";
-    dd.className = "hidden bg-white rounded-2xl shadow-2xl border border-slate-200 p-3 text-right";
-    dd.innerHTML = `
-      <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-100 sticky top-0 bg-white z-10">
-        <span class="text-xs font-extrabold text-slate-800">إشعارات الأوردرات المعلقة</span>
-        <span class="text-[11px] text-slate-400">تُزال عند التأكيد أو الرفض</span>
-      </div>
-      <div id="orderBellList" class="space-y-2">
-        <div class="text-xs text-slate-400 text-center py-4">لا توجد أوردرات مطلوبة</div>
-      </div>
-    `;
-    document.body.appendChild(dd);
-  } else if (dd.parentElement !== document.body) {
-    document.body.appendChild(dd);
-  }
-
-  if (!window.__orderBellOutsideClickBound) {
-    window.__orderBellOutsideClickBound = true;
-    document.addEventListener("click", (e) => {
-      const wrap = document.getElementById("orderNotificationsBellWrapper");
-      const panel = document.getElementById("orderBellDropdown");
-      const fabMenu = document.getElementById("fabQuickContainer");
-      const clickedInsideWrap = wrap && wrap.contains(e.target);
-      const clickedInsidePanel = panel && panel.contains(e.target);
-      const clickedInsideFab = fabMenu && fabMenu.contains(e.target);
-      if (!clickedInsideWrap && !clickedInsidePanel && !clickedInsideFab) {
-        orderBellOpen = false;
-        if (panel) panel.classList.add("hidden");
-      }
-    });
-  }
-
   if (shouldRenderList) {
     renderOrderNotificationsBell(false);
   }
@@ -248,35 +217,19 @@ function ensureOrderBellInTopBar(shouldRenderList = true) {
 }
 
 function toggleOrderNotificationsDropdown(event) {
-  if (event) event.stopPropagation();
-  ensureOrderBellInTopBar(false);
-  const dd = document.getElementById("orderBellDropdown");
-  if (!dd) return;
-
-  orderBellOpen = !orderBellOpen;
-  dd.classList.toggle("hidden", !orderBellOpen);
-  if (orderBellOpen) {
-    renderOrderNotificationsBell(false);
+  if (event) {
+    event.preventDefault();
+    event.stopPropagation();
   }
+  navigateToMyPermitsPage();
 }
 
 function openOrderFromNotification(rowIndex) {
   const item = pendingOrdersCache.find(o => Number(o.rowIndex) === Number(rowIndex));
-  if (!item) return;
-
-  orderBellOpen = false;
-  const dd = document.getElementById("orderBellDropdown");
-  if (dd) dd.classList.add("hidden");
-
-  const ordersTab = document.getElementById("ordersTab");
-  if (ordersTab && ordersTab.classList.contains("hidden")) {
-    const ordersNavBtn = Array.from(document.querySelectorAll("button, a")).find(el =>
-      String(el.textContent || "").includes("الأوردرات الخاصة بمخزني")
-    );
-    if (ordersNavBtn) ordersNavBtn.click();
+  navigateToMyPermitsPage();
+  if (item) {
+    openScanModal(item);
   }
-
-  openScanModal(item);
 }
 
 function renderOrderNotificationsBell(shouldEnsure = true) {
@@ -285,17 +238,19 @@ function renderOrderNotificationsBell(shouldEnsure = true) {
   }
   const badge = document.getElementById("orderBellBadge");
   const listEl = document.getElementById("orderBellList");
-  if (!badge || !listEl) return;
-
   const count = Array.isArray(pendingOrdersCache) ? pendingOrdersCache.length : 0;
 
-  if (count > 0) {
-    badge.textContent = String(count);
-    badge.classList.remove("hidden");
-  } else {
-    badge.textContent = "0";
-    badge.classList.add("hidden");
+  if (badge) {
+    if (count > 0) {
+      badge.textContent = String(count);
+      badge.classList.remove("hidden");
+    } else {
+      badge.textContent = "0";
+      badge.classList.add("hidden");
+    }
   }
+
+  if (!listEl) return;
 
   if (count === 0) {
     listEl.innerHTML = `<div class="text-xs text-slate-400 text-center py-4">لا توجد أوردرات مطلوبة</div>`;
@@ -1319,6 +1274,7 @@ async function loadMyOrders() {
     const res = await callApi({ action: "getMyOrders", userId: currentUser.id });
     const items = Array.isArray(res?.data) ? res.data : [];
     pendingOrdersCache = items;
+    window.pendingOrdersCache = items;
     renderOrderNotificationsBell(true);
 
     if (items.length === 0) {
