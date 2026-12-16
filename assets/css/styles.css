@@ -1,0 +1,189 @@
+body {
+  font-family: 'Cairo', sans-serif;
+  background-color: #f1f5f9;
+  overflow-x: hidden;
+}
+
+.card-shadow {
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.06), 0 8px 10px -6px rgba(15, 23, 42, 0.04);
+}
+
+/* تموجات خفيفة لتنبيه وجود إشعارات */
+@keyframes fabSoftRipple {
+  0% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45), 0 10px 20px rgba(37, 99, 235, 0.3);
+  }
+  70% {
+    box-shadow: 0 0 0 12px rgba(37, 99, 235, 0), 0 10px 20px rgba(37, 99, 235, 0.3);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0), 0 10px 20px rgba(37, 99, 235, 0.3);
+  }
+}
+
+@keyframes bellSoftRipple {
+  0% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.45), 0 6px 16px rgba(15, 23, 42, 0.12);
+  }
+  70% {
+    box-shadow: 0 0 0 9px rgba(245, 158, 11, 0), 0 6px 16px rgba(15, 23, 42, 0.12);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0), 0 6px 16px rgba(15, 23, 42, 0.12);
+  }
+}
+
+.fab-main-btn.has-notifications {
+  animation: fabSoftRipple 2.2s infinite;
+}
+
+.fab-action-item.has-notifications {
+  animation: bellSoftRipple 2.2s infinite;
+}
+
+/* زر عائم صغير مع 3 أزرار أيقونية للأعلى */
+.fab-stack-container {
+  position: fixed;
+  bottom: 20px;
+  left: 20px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 10px;
+}
+
+.fab-main-btn {
+  width: 48px;
+  height: 48px;
+  border-radius: 9999px;
+  background-color: #2563eb;
+  color: #ffffff;
+  border: none;
+  box-shadow: 0 10px 20px rgba(37, 99, 235, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.2s ease, background-color 0.2s ease;
+}
+
+.fab-main-btn:hover {
+  background-color: #1d4ed8;
+}
+
+.fab-main-btn:active {
+  transform: scale(0.95);
+}
+
+.fab-actions-list {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.fab-actions-list.is-open {
+  display: flex;
+}
+
+.fab-action-item {
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  color: #0f172a;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.12);
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+.fab-action-item:hover {
+  background-color: #f8fafc;
+  transform: translateY(-1px);
+}
+
+.fab-action-item.logout-item {
+  color: #dc2626;
+  border-color: #fecaca;
+  background-color: #fff5f5;
+}
+
+/* قائمة الإشعارات بجانب الزر في الأسفل مع تمرير عند كثرتها */
+.fab-anchored-notifications {
+  position: fixed !important;
+  bottom: 20px !important;
+  left: 80px !important;
+  right: auto !important;
+  top: auto !important;
+  width: min(390px, calc(100vw - 96px)) !important;
+  max-height: min(65vh, 420px) !important;
+  height: auto !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  -webkit-overflow-scrolling: touch;
+  z-index: 70 !important;
+  background-color: #ffffff !important;
+  border-radius: 16px !important;
+  box-shadow: 0 16px 32px -8px rgba(15, 23, 42, 0.22) !important;
+}
+
+@media (max-width: 640px) {
+  html {
+    overflow-x: hidden;
+  }
+
+  /* شريط التبويبات في الهيدر: صف أفقي مرتب قابل للسحب بدون تكدس */
+  #appSection > header > div:last-child {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 8px !important;
+    gap: 8px !important;
+  }
+
+  #appSection > header > div:last-child::-webkit-scrollbar {
+    display: none;
+  }
+
+  #appSection > header > div:last-child > button {
+    flex: 0 0 auto !important;
+    white-space: nowrap !important;
+    font-size: 12px !important;
+    padding: 8px 12px !important;
+  }
+
+  /* تحسين مسافات البطاقات والنماذج على الموبايل */
+  #appSection main {
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+    padding-top: 16px !important;
+  }
+
+  #appSection .card-shadow {
+    padding: 16px !important;
+    border-radius: 16px !important;
+  }
+
+  /* ضبط موضع الزر العائم وقائمة الإشعارات على شاشة الهاتف */
+  .fab-stack-container {
+    bottom: 16px;
+    left: 16px;
+  }
+
+  .fab-anchored-notifications {
+    bottom: 16px !important;
+    left: 72px !important;
+    right: 12px !important;
+    width: auto !important;
+    max-width: calc(100vw - 84px) !important;
+    max-height: 60vh !important;
+  }
+}
