@@ -4,6 +4,12 @@ let salesEditingPermitCode = null;
 let salesPermitsCache = [];
 let salesWarehousesCache = [];
 let pendingSalesResolvedItem = null;
+let pendingOrdersCache = [];
+let orderBellOpen = false;
+
+const KNOWN_ENTITY_NAMES = {
+  INV009: "عميل نقدي"
+};
 
 function escapeHtmlSales(text) {
   return String(text ?? "")
@@ -12,6 +18,54 @@ function escapeHtmlSales(text) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function getMovementNotificationBadgeClass(movementType) {
+  const t = String(movementType || "").trim();
+  if (t.includes("تحويل")) {
+    return "bg-purple-100 text-purple-700";
+  }
+  if (t.includes("مرتجع")) {
+    return "bg-sky-100 text-sky-800";
+  }
+  return "bg-amber-100 text-amber-800";
+}
+
+function buildWarehouseNameLookup() {
+  const map = new Map(Object.entries(KNOWN_ENTITY_NAMES));
+  const sources = [
+    ...(Array.isArray(currentUser?.warehouses) ? currentUser.warehouses : []),
+    ...(Array.isArray(window.stockWarehouses) ? window.stockWarehouses : []),
+    ...(Array.isArray(salesWarehousesCache) ? salesWarehousesCache : [])
+  ];
+
+  sources.forEach(w => {
+    const code = String(w?.code || w?.warehouseCode || "").trim();
+    const name = String(w?.name || w?.warehouseName || "").trim();
+    if (code && name && name !== code) {
+      map.set(code, name);
+    }
+  });
+
+  return map;
+}
+
+function resolveWarehouseDisplayName(codeOrText, fallbackName = "") {
+  const raw = String(codeOrText ?? "").trim();
+  if (!raw) return "";
+
+  const cleanFallback = String(fallbackName ?? "").trim();
+  if (cleanFallback && cleanFallback !== raw) {
+    return cleanFallback;
+  }
+
+  const lookup = buildWarehouseNameLookup();
+  const matchedName = lookup.get(raw);
+  if (matchedName) {
+    return matchedName;
+  }
+
+  return raw;
 }
 
 if (!document.getElementById("ordersActionLockStyle")) {
@@ -36,6 +90,16 @@ if (!document.getElementById("ordersActionLockStyle")) {
       opacity: 0.75;
       cursor: not-allowed !important;
       pointer-events: none;
+    }
+    #orderBellDropdown {
+      position: absolute;
+      top: calc(100% + 10px);
+      left: 0;
+      width: 340px;
+      max-width: 90vw;
+      max-height: 420px;
+      overflow-y: auto;
+      z-index: 999;
     }
   `;
   document.head.appendChild(style);
@@ -87,6 +151,150 @@ async function runProtectedAction(btnOrSelector, asyncAction, options = {}) {
   } finally {
     release();
   }
+}
+
+function findTopBarContainer() {
+  const logoutBtn = Array.from(document.querySelectorAll("button, a")).find(el =>
+    String(el.textContent || "").includes("خروج")
+  );
+  if (logoutBtn && logoutBtn.parentElement) {
+    return logoutBtn.parentElement;
+  }
+  return document.querySelector("header, nav, .top-bar, .navbar") || null;
+}
+
+function ensureOrderBellInTopBar() {
+  if (!currentUser || isSalesSession()) return null;
+
+  let bellWrapper = document.getElementById("orderNotificationsBellWrapper");
+  if (bellWrapper) return bellWrapper;
+
+  const container = findTopBarContainer();
+  if (!container) return null;
+
+  bellWrapper = document.createElement("div");
+  bellWrapper.id = "orderNotificationsBellWrapper";
+  bellWrapper.className = "relative inline-flex items-center";
+  bellWrapper.innerHTML = `
+    <button type="button" id="orderBellBtn" onclick="toggleOrderNotificationsDropdown(event)"
+      title="إشعارات الأوردرات"
+      class="relative inline-flex items-center justify-center w-10 h-10 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 shadow-sm transition">
+      <i class="fa-regular fa-bell text-base"></i>
+      <span id="orderBellBadge"
+        class="hidden absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-rose-600 text-white text-[11px] font-extrabold flex items-center justify-center">
+        0
+      </span>
+    </button>
+    <div id="orderBellDropdown"
+      class="hidden bg-white rounded-2xl shadow-xl border border-slate-200 p-3 text-right">
+      <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
+        <span class="text-xs font-extrabold text-slate-800">إشعارات الأوردرات المعلقة</span>
+        <span class="text-[11px] text-slate-400">تُزال عند التأكيد أو الرفض</span>
+      </div>
+      <div id="orderBellList" class="space-y-2">
+        <div class="text-xs text-slate-400 text-center py-4">لا توجد أوردرات مطلوبة</div>
+      </div>
+    </div>
+  `;
+
+  const logoutBtn = Array.from(container.querySelectorAll("button, a")).find(el =>
+    String(el.textContent || "").includes("خروج")
+  );
+  if (logoutBtn) {
+    container.insertBefore(bellWrapper, logoutBtn);
+  } else {
+    container.appendChild(bellWrapper);
+  }
+
+  if (!window.__orderBellOutsideClickBound) {
+    window.__orderBellOutsideClickBound = true;
+    document.addEventListener("click", (e) => {
+      const wrap = document.getElementById("orderNotificationsBellWrapper");
+      if (wrap && !wrap.contains(e.target)) {
+        orderBellOpen = false;
+        const dd = document.getElementById("orderBellDropdown");
+        if (dd) dd.classList.add("hidden");
+      }
+    });
+  }
+
+  renderOrderNotificationsBell();
+  return bellWrapper;
+}
+
+function toggleOrderNotificationsDropdown(event) {
+  if (event) event.stopPropagation();
+  ensureOrderBellInTopBar();
+  const dd = document.getElementById("orderBellDropdown");
+  if (!dd) return;
+
+  orderBellOpen = !orderBellOpen;
+  dd.classList.toggle("hidden", !orderBellOpen);
+  if (orderBellOpen) {
+    renderOrderNotificationsBell();
+  }
+}
+
+function openOrderFromNotification(rowIndex) {
+  const item = pendingOrdersCache.find(o => Number(o.rowIndex) === Number(rowIndex));
+  if (!item) return;
+
+  orderBellOpen = false;
+  const dd = document.getElementById("orderBellDropdown");
+  if (dd) dd.classList.add("hidden");
+
+  const ordersTab = document.getElementById("ordersTab");
+  if (ordersTab && ordersTab.classList.contains("hidden")) {
+    const ordersNavBtn = Array.from(document.querySelectorAll("button, a")).find(el =>
+      String(el.textContent || "").includes("الأوردرات الخاصة بمخزني")
+    );
+    if (ordersNavBtn) ordersNavBtn.click();
+  }
+
+  openScanModal(item);
+}
+
+function renderOrderNotificationsBell() {
+  ensureOrderBellInTopBar();
+  const badge = document.getElementById("orderBellBadge");
+  const listEl = document.getElementById("orderBellList");
+  if (!badge || !listEl) return;
+
+  const count = Array.isArray(pendingOrdersCache) ? pendingOrdersCache.length : 0;
+
+  if (count > 0) {
+    badge.textContent = String(count);
+    badge.classList.remove("hidden");
+  } else {
+    badge.textContent = "0";
+    badge.classList.add("hidden");
+  }
+
+  if (count === 0) {
+    listEl.innerHTML = `<div class="text-xs text-slate-400 text-center py-4">لا توجد أوردرات مطلوبة</div>`;
+    return;
+  }
+
+  listEl.innerHTML = pendingOrdersCache
+    .map(item => {
+      const badgeClass = getMovementNotificationBadgeClass(item.movementType);
+      const whDisplay = resolveWarehouseDisplayName(item.warehouseCode, item.warehouseName);
+      return `
+        <button type="button" onclick="openOrderFromNotification(${Number(item.rowIndex)})"
+          class="w-full text-right p-2.5 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-100 hover:border-blue-200 transition block">
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <span class="font-extrabold text-blue-700">#${escapeHtmlSales(item.orderId)}</span>
+            <span class="px-2 py-0.5 rounded ${badgeClass} text-[11px] font-bold">${escapeHtmlSales(item.movementType)}</span>
+          </div>
+          <div class="text-xs font-bold text-slate-800 mt-1 truncate">${escapeHtmlSales(item.itemName)}</div>
+          <div class="flex items-center justify-between text-[11px] text-slate-500 mt-1">
+            <span class="truncate">مخزن: <strong>${escapeHtmlSales(whDisplay)}</strong></span>
+            <span>الكمية: <strong class="text-emerald-700">${escapeHtmlSales(item.requestedQty)}</strong></span>
+          </div>
+        </button>
+      `;
+    })
+    .join("");
 }
 
 function isSalesSession() {
@@ -179,10 +387,10 @@ function getSalesAutoCounterpartyText() {
   const ownWh = getUserOwnWarehouse();
 
   if (typeVal === "صرف") {
-    return "عميل نقدي (INV009)";
+    return resolveWarehouseDisplayName("INV009");
   }
   if (ownWh.code) {
-    return `${ownWh.name} (${ownWh.code})`;
+    return resolveWarehouseDisplayName(ownWh.code, ownWh.name);
   }
   return "غير محدد";
 }
@@ -266,7 +474,7 @@ function updateSalesWarehouseOptionsForItem() {
   mergedCodes.forEach(code => {
     const whObj = allWarehouses.find(w => w.code === code);
     const balObj = balanceMap.get(code);
-    const name = (balObj && balObj.name) || (whObj && whObj.name) || code;
+    const name = (balObj && balObj.name) || (whObj && whObj.name) || resolveWarehouseDisplayName(code);
     const availQty = balObj ? balObj.qty : 0;
     const hasStock = availQty > 0;
     const qtyLabel = balObj ? ` — متاح: ${availQty}` : "";
@@ -279,7 +487,7 @@ function updateSalesWarehouseOptionsForItem() {
         availQty,
         hasStock,
         isOtherWh,
-        label: `${name} (${code})${qtyLabel}`
+        label: `${name}${qtyLabel}`
       });
     } else if (hasStock || balances.length === 0) {
       options.push({
@@ -288,7 +496,7 @@ function updateSalesWarehouseOptionsForItem() {
         availQty,
         hasStock,
         isOtherWh: false,
-        label: `${name} (${code})${qtyLabel}`
+        label: `${name}${qtyLabel}`
       });
     }
   });
@@ -341,12 +549,12 @@ function updateSalesItemPreviewText() {
       <span class="mx-2 text-blue-700 font-extrabold">[${escapeHtmlSales(pendingSalesResolvedItem.code)}]</span>
       ${
         checkWhCode && checkAvail !== null
-          ? `<span class="${checkAvail > 0 ? "text-emerald-700" : "text-rose-700"} font-bold">المتاح في ${escapeHtmlSales(checkWhCode)}: ${checkAvail}</span>`
+          ? `<span class="${checkAvail > 0 ? "text-emerald-700" : "text-rose-700"} font-bold">المتاح في ${escapeHtmlSales(resolveWarehouseDisplayName(checkWhCode))}: ${checkAvail}</span>`
           : ""
       }
       ${
         typeVal === "مرتجع" && selectedWh
-          ? `<span class="mx-2 text-indigo-700 font-bold">← إرجاع إلى: ${escapeHtmlSales(selectedWh)}</span>`
+          ? `<span class="mx-2 text-indigo-700 font-bold">← إرجاع إلى: ${escapeHtmlSales(resolveWarehouseDisplayName(selectedWh))}</span>`
           : ""
       }
     </div>
@@ -449,7 +657,7 @@ function ensureSalesWorkspaceUI() {
 
           <div>
             <label id="salesCounterpartyLabel" class="block text-xs font-extrabold text-slate-700 mb-1.5">الجهة (تلقائي لأذن الصرف)</label>
-            <input id="salesUserWarehouseDisplay" type="text" readonly value="عميل نقدي (INV009)"
+            <input id="salesUserWarehouseDisplay" type="text" readonly value="عميل نقدي"
               class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-sm font-bold text-slate-700 cursor-not-allowed" />
           </div>
         </div>
@@ -664,11 +872,11 @@ async function addSalesPermitLine() {
       const checkWh = ownWh.code || selectedWhCode;
       const availQty = getAvailableQtyForItemInWarehouse(pendingSalesResolvedItem, checkWh);
       if (availQty === null || availQty <= 0) {
-        Swal.fire("تنبيه", `لا يتوفر رصيد للصنف في مخزنك (${checkWh}) لتنفيذ المرتجع`, "error");
+        Swal.fire("تنبيه", `لا يتوفر رصيد للصنف في مخزنك (${resolveWarehouseDisplayName(checkWh)}) لتنفيذ المرتجع`, "error");
         return;
       }
       if (qty > availQty) {
-        Swal.fire("تنبيه", `الكمية المطلوبة للمرتجع (${qty}) تتجاوز الرصيد المتاح في مخزنك (${availQty})`, "error");
+        Swal.fire("تنبيه", `الكمية المطلوبة للمرتجع (${qty}) تتجاوز الرصيد المتاح في مخزنك (${resolveWarehouseDisplayName(checkWh)}) وهو (${availQty})`, "error");
         return;
       }
     }
@@ -682,7 +890,7 @@ async function addSalesPermitLine() {
     const itemName = pendingSalesResolvedItem?.name || rawQuery;
     const whList = getAvailableWarehousesForSales();
     const whObj = whList.find(w => w.code === lineWarehouseCode);
-    const warehouseName = whObj ? whObj.name : lineWarehouseCode;
+    const warehouseName = whObj ? whObj.name : resolveWarehouseDisplayName(lineWarehouseCode);
 
     salesDraftLines.push({
       warehouseCode: lineWarehouseCode,
@@ -720,11 +928,12 @@ function renderSalesDraftLines() {
 
   tbody.innerHTML = salesDraftLines
     .map((line, idx) => {
-      const destText = line.targetCode ? ` → ${escapeHtmlSales(line.targetCode)}` : "";
+      const whLabel = resolveWarehouseDisplayName(line.warehouseCode, line.warehouseName);
+      const destLabel = line.targetCode ? ` ← ${resolveWarehouseDisplayName(line.targetCode)}` : "";
       return `
         <tr class="hover:bg-slate-50">
           <td class="py-2.5 px-3 font-bold text-slate-500">${idx + 1}</td>
-          <td class="py-2.5 px-3 font-bold text-slate-800">${escapeHtmlSales(line.warehouseName)} <span class="text-xs text-slate-500">[${escapeHtmlSales(line.warehouseCode)}]</span><span class="text-xs text-indigo-700 font-extrabold">${destText}</span></td>
+          <td class="py-2.5 px-3 font-bold text-slate-800">${escapeHtmlSales(whLabel)}<span class="text-xs text-indigo-700 font-extrabold">${escapeHtmlSales(destLabel)}</span></td>
           <td class="py-2.5 px-3 font-extrabold text-blue-700">${escapeHtmlSales(line.itemCode)}</td>
           <td class="py-2.5 px-3 font-bold text-slate-800">${escapeHtmlSales(line.itemName)}</td>
           <td class="py-2.5 px-3 font-extrabold text-emerald-700">${escapeHtmlSales(line.qty)}</td>
@@ -794,7 +1003,7 @@ async function submitSalesPermitForm(isDraft, triggerBtn) {
           if (isNaN(avail) || avail <= 0 || Number(line.qty) > avail) {
             Swal.fire(
               "تنبيه",
-              `لا يمكن إرسال المرتجع: الصنف (${line.itemCode}) كميته (${line.qty}) تتجاوز الرصيد المتاح في مخزنك (${checkWh}) وهو (${avail})`,
+              `لا يمكن إرسال المرتجع: الصنف (${line.itemCode}) كميته (${line.qty}) تتجاوز الرصيد المتاح في مخزنك (${resolveWarehouseDisplayName(checkWh)}) وهو (${avail})`,
               "error"
             );
             return;
@@ -911,20 +1120,27 @@ function renderSalesPermitsHistory(list) {
       const canCancelPermit = (status === "قيد المراجعة" || status === "مسودة") && !hasAnyActionTaken;
 
       const linesHtml = lines
-        .map(l => `
-          <div class="flex items-center justify-between text-xs py-1.5 border-b border-slate-100 last:border-b-0">
-            <div>
-              <strong class="text-slate-800">${escapeHtmlSales(l.itemName)}</strong>
-              <span class="text-slate-400">[${escapeHtmlSales(l.itemCode)}]</span>
-              <span class="text-blue-700 font-bold">← ${escapeHtmlSales(l.warehouseCode)}</span>
+        .map(l => {
+          const lineWhDisplay = resolveWarehouseDisplayName(l.warehouseCode, l.warehouseName);
+          return `
+            <div class="flex items-center justify-between text-xs py-1.5 border-b border-slate-100 last:border-b-0">
+              <div>
+                <strong class="text-slate-800">${escapeHtmlSales(l.itemName)}</strong>
+                <span class="text-slate-400">[${escapeHtmlSales(l.itemCode)}]</span>
+                <span class="text-blue-700 font-bold">← ${escapeHtmlSales(lineWhDisplay)}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="font-extrabold text-emerald-700">${escapeHtmlSales(l.qty)}</span>
+                <span class="text-[11px] text-slate-500">${escapeHtmlSales(l.status || status)}</span>
+              </div>
             </div>
-            <div class="flex items-center gap-2">
-              <span class="font-extrabold text-emerald-700">${escapeHtmlSales(l.qty)}</span>
-              <span class="text-[11px] text-slate-500">${escapeHtmlSales(l.status || status)}</span>
-            </div>
-          </div>
-        `)
+          `;
+        })
         .join("");
+
+      const permitTargetDisplay = permit.target
+        ? resolveWarehouseDisplayName(permit.target, permit.targetName || permit.customerName)
+        : "";
 
       return `
         <div class="bg-white p-4 rounded-2xl border border-slate-200 flex flex-col justify-between gap-3">
@@ -935,7 +1151,7 @@ function renderSalesPermitsHistory(list) {
             </div>
             <div class="flex items-center justify-between text-xs text-slate-600">
               <span>النوع: <strong>${escapeHtmlSales(permit.movementType)}</strong></span>
-              ${permit.target ? `<span>الجهة: <strong>${escapeHtmlSales(permit.target)}</strong></span>` : ""}
+              ${permitTargetDisplay ? `<span>الجهة: <strong>${escapeHtmlSales(permitTargetDisplay)}</strong></span>` : ""}
             </div>
             <div class="bg-slate-50 rounded-xl p-2.5 mt-1">
               ${linesHtml}
@@ -1057,15 +1273,19 @@ async function loadMyOrders() {
     return;
   }
 
+  ensureOrderBellInTopBar();
+
   const container = document.getElementById("ordersList");
   container.innerHTML = `<div class="col-span-full text-center py-10 text-slate-500"><i class="fa-solid fa-spinner fa-spin text-2xl"></i></div>`;
 
   try {
     const res = await callApi({ action: "getMyOrders", userId: currentUser.id });
-    const items = res.data || [];
+    const items = Array.isArray(res.data) ? res.data : [];
+    pendingOrdersCache = items;
+    renderOrderNotificationsBell();
 
     if (items.length === 0) {
-      container.innerHTML = `<div class="col-span-full bg-white p-8 rounded-2xl text-center text-slate-500 border border-slate-100">0</div>`;
+      container.innerHTML = `<div class="col-span-full bg-white p-8 rounded-2xl text-center text-slate-500 border border-slate-100">لا توجد أوردرات مطلوبة</div>`;
       return;
     }
 
@@ -1075,20 +1295,23 @@ async function loadMyOrders() {
         ? "bg-purple-50 text-purple-700"
         : "bg-amber-50 text-amber-800";
       const targetLabel = isTransfer ? "تحويل إلى مخزن" : "جهة الحركة";
+      const warehouseDisplay = resolveWarehouseDisplayName(item.warehouseCode, item.warehouseName);
+      const targetFallback = item.customerName || item.targetName || item.entityName || "";
+      const targetDisplay = item.customer ? resolveWarehouseDisplayName(item.customer, targetFallback) : "";
 
       return `
         <div class="bg-white p-5 rounded-2xl card-shadow border border-slate-100 flex flex-col justify-between gap-4">
           <div class="space-y-2">
             <div class="flex items-center justify-between gap-1">
-              <span class="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 text-xs font-extrabold">#${item.orderId}</span>
-              <span class="px-2.5 py-1 rounded-lg ${badgeClass} text-xs font-extrabold">${item.movementType}</span>
+              <span class="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 text-xs font-extrabold">#${escapeHtmlSales(item.orderId)}</span>
+              <span class="px-2.5 py-1 rounded-lg ${badgeClass} text-xs font-extrabold">${escapeHtmlSales(item.movementType)}</span>
             </div>
-            <div class="text-xs font-bold text-slate-500">${item.warehouseCode}</div>
-            <h3 class="font-extrabold text-slate-900 text-base">${item.itemName}</h3>
+            <div class="text-xs font-bold text-slate-500">${escapeHtmlSales(warehouseDisplay)}</div>
+            <h3 class="font-extrabold text-slate-900 text-base">${escapeHtmlSales(item.itemName)}</h3>
             <div class="text-xs text-slate-500 space-y-1">
-              <div>كود الصنف: <strong class="text-slate-800">${item.itemCode}</strong></div>
-              <div>الكمية: <strong class="text-emerald-700 text-sm">${item.requestedQty}</strong></div>
-              ${item.customer ? `<div>${targetLabel}: <strong class="text-slate-700">${item.customer}</strong></div>` : ""}
+              <div>كود الصنف: <strong class="text-slate-800">${escapeHtmlSales(item.itemCode)}</strong></div>
+              <div>الكمية: <strong class="text-emerald-700 text-sm">${escapeHtmlSales(item.requestedQty)}</strong></div>
+              ${targetDisplay ? `<div>${escapeHtmlSales(targetLabel)}: <strong class="text-slate-700">${escapeHtmlSales(targetDisplay)}</strong></div>` : ""}
             </div>
           </div>
 
@@ -1098,7 +1321,7 @@ async function loadMyOrders() {
               <i class="fa-solid fa-barcode"></i>
               <span>تأكيد</span>
             </button>
-            <button onclick='rejectOrder(${item.rowIndex}, "${item.orderId}", this)'
+            <button onclick='rejectOrder(${item.rowIndex}, "${escapeHtmlSales(item.orderId)}", this)'
               class="px-3.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-bold text-sm transition flex items-center justify-center gap-1">
               <i class="fa-solid fa-xmark"></i>
               <span>رفض</span>
@@ -1108,14 +1331,15 @@ async function loadMyOrders() {
       `;
     }).join("");
   } catch (err) {
-    container.innerHTML = `<div class="col-span-full bg-rose-50 p-4 rounded-xl text-rose-700 text-sm">${err.message}</div>`;
+    container.innerHTML = `<div class="col-span-full bg-rose-50 p-4 rounded-xl text-rose-700 text-sm">${escapeHtmlSales(err.message)}</div>`;
   }
 }
 
 function openScanModal(item) {
   activeOrderItem = item;
+  const whDisplay = resolveWarehouseDisplayName(item.warehouseCode, item.warehouseName);
   document.getElementById("scanTargetInfo").innerHTML =
-    `<strong>${item.itemName}</strong> | <strong>${item.itemCode}</strong> | <strong>${item.movementType}</strong> | <strong>${item.requestedQty}</strong>`;
+    `<strong>${escapeHtmlSales(item.itemName)}</strong> | <strong>${escapeHtmlSales(item.itemCode)}</strong> | <strong>${escapeHtmlSales(whDisplay)}</strong> | <strong>${escapeHtmlSales(item.movementType)}</strong> | <strong>${escapeHtmlSales(item.requestedQty)}</strong>`;
   document.getElementById("scannedCodeInput").value = "";
   document.getElementById("scanModal").classList.remove("hidden");
   setTimeout(() => document.getElementById("scannedCodeInput").focus(), 100);
