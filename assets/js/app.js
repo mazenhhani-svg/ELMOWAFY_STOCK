@@ -46,6 +46,26 @@ function switchTab(tab) {
 (function initFloatingQuickActions() {
   let headerObserverAttached = false;
 
+  function goToMyPermits() {
+    const dd = document.getElementById("orderBellDropdown");
+    if (dd) {
+      dd.classList.add("hidden");
+    }
+    if (typeof window.orderBellOpen !== "undefined") {
+      window.orderBellOpen = false;
+    }
+
+    if (typeof navigateToMyPermitsPage === "function") {
+      navigateToMyPermitsPage();
+      return;
+    }
+
+    switchTab("orders");
+    if (typeof isSalesSession === "function" && isSalesSession() && typeof switchSalesSubTab === "function") {
+      switchSalesSubTab("history");
+    }
+  }
+
   function syncNotificationRippleState() {
     const toggleBtn = document.getElementById("fabMainToggleBtn");
     const bellBtn = document.getElementById("fabRelocatedNotifBtn") || document.getElementById("orderBellBtn");
@@ -59,6 +79,10 @@ function switchTab(tab) {
       if (!isNaN(badgeNum) && badgeNum > 0) {
         hasNotifs = true;
       }
+    }
+
+    if (!hasNotifs && Array.isArray(window.pendingOrdersCache) && window.pendingOrdersCache.length > 0) {
+      hasNotifs = true;
     }
 
     if (!hasNotifs && listEl) {
@@ -186,24 +210,7 @@ function switchTab(tab) {
       fallbackBtn.addEventListener("click", () => {
         setMenuOpen(false);
         relocateHeaderActionsIntoFab(menuEl);
-        const relocated = document.getElementById("fabRelocatedNotifBtn");
-        if (relocated && relocated !== fallbackBtn) {
-          fallbackBtn.remove();
-          relocated.click();
-          return;
-        }
-        if (typeof toggleOrderNotificationsDropdown === "function") {
-          toggleOrderNotificationsDropdown();
-          return;
-        }
-        if (typeof Swal !== "undefined") {
-          Swal.fire({
-            icon: "info",
-            title: "الإشعارات",
-            text: "لا توجد إشعارات جديدة حالياً.",
-            confirmButtonText: "حسناً"
-          });
-        }
+        goToMyPermits();
       });
     }
 
